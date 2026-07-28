@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BrowserOS v2.0</title>
+  <style>
+    :root {
+      --bg: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%);
+      --glass: rgba(15, 23, 42, 0.75);
+      --glass-border: rgba(255, 255, 255, 0.15);
+      --accent: #3b82f6;
+      --text: #e2e8f0;
+      --terminal-bg: #0d1117;
+      --terminal-text: #c9d1d9;
+      --editor-bg: #0f172a;
+      --line-num: #475569;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; height: 100vh; overflow: hidden; color: var(--text); user-select: none; }
+
+    /* Boot Screen */
+    #boot {
+      position: fixed; inset: 0; background: #000; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; z-index: 99999; transition: opacity 0.5s;
+    }
+    #boot.hidden { opacity: 0; pointer-events: none; }
+    .boot-text { font-size: 24px; font-weight: 600; margin-bottom: 16px; letter-spacing: 2px; }
+    .boot-bar { width: 200px; height: 4px; background: #333; border-radius: 2px; overflow: hidden; }
+    .boot-fill { width: 0%; height: 100%; background: var(--accent); transition: width 0.1s linear; }
+
+    /* Desktop */
+    #desktop {
+      width: 100%; height: calc(100vh - 48px); background: var(--bg);
+      position: relative; overflow: hidden;
+    }
+
+    /* Taskbar */
+    #taskbar {
+      position: fixed; bottom: 0; width: 100%; height: 48px;
+      background: var(--glass); backdrop-filter: blur(12px);
+      border-top: 1px solid var(--glass-border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px; z-index: 9999;
+    }
+    #taskbar-apps { display: flex; gap: 8px; flex: 1; justify-content: center; }
+    .taskbar-btn {
+      background: rgba(255,255,255,0.08); border: none; color: var(--text);
+      padding: 6px 12px; border-radius: 8px; cursor: pointer; transition: 0.2s;
+      display: flex; align-items: center; gap: 6px; font-size: 14px;
+    }
+    .taskbar-btn:hover { background: rgba(255,255,255,0.15); transform: translateY(-2px); }
+    #clock { font-weight: 500; font-size: 14px; padding-right: 8px; }
+
+    /* Windows */
+    .window {
+      position: absolute; background: var(--glass); backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border); border-radius: 10px;
+      display: flex; flex-direction: column; min-width: 320px; min-height: 220px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.4); transition: box-shadow 0.2s;
+      resize: both; overflow: hidden;
+    }
+    .window.focused { box-shadow: 0 15px 50px rgba(59, 130, 246, 0.3); border-color: var(--accent); }
+    
+    .title-bar {
+      background: rgba(255,255,255,0.05); padding: 10px 12px;
+      display: flex; justify-content: space-between; align-items: center;
+      cursor: grab; user-select: none; border-bottom: 1px solid var(--glass-border);
+    }
+    .title-bar:active { cursor: grabbing; }
+    .win-controls { display: flex; gap: 6px; }
+    .win-btn {
+      width: 18px; height: 18px; border: none; border-radius: 50%;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: bold; transition: 0.2s;
+    }
+    .btn-min { background: #facc15; color: #422006; }
+    .btn-max { background: #4ade80; color: #064e3b; }
+    .btn-close { background: #f87171; color: #450a0a; }
+    .win-btn:hover { transform: scale(1.15); filter: brightness(1.2); }
+
+    .win-content { flex: 1; padding: 0; overflow: auto; position: relative; }
+
+    /* Terminal */
+    .terminal { background: var(--terminal-bg); color: var(--terminal-text); font-family: 'JetBrains Mono', monospace; height: 100%; display: flex; flex-direction: column; }
+    .terminal-output { flex: 1; padding: 12px; overflow-y: auto; font-size: 14px; line-height: 1.5; }
+    .terminal-input-line { display: flex; padding: 8px 12px; border-top: 1px solid #30363d; background: #0d1117; }
+    .prompt { color: var(--accent); margin-right: 8px; white-space: nowrap; }
+    .terminal-input { background: transparent; border: none; color: var(--terminal-text); flex: 1; outline: none; font-family: inherit; font-size: 14px; }
+
+    /* Code Editor */
+    .editor-container { display: flex; height: 100%; background: var(--editor-bg); }
+    .line-numbers { width: 40px; background: #0b1220; color: var(--line-num); font-family: monospace; font-size: 14px; line-height: 1.6; padding: 12px 4px; text-align: right; user-select: none; border-right: 1px solid #1e293b; }
+    .editor-area { flex: 1; display: flex; flex-direction: column; }
+    .editor-text { flex: 1; background: transparent; border: none; color: var(--text); font-family: monospace; font-size: 14px; line-height: 1.6; padding: 12px; resize: none; outline: none; }
+    .editor-footer { padding: 8px 12px; background: #0b1220; border-top: 1px solid #1e293b; display: flex; justify-content: space-between; align-items: center; }
+    .run-btn { background: var(--accent); color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 500; }
+    .run-btn:hover { filter: brightness(1.1); }
+    .console-output { height: 100px; background: #070b14; color: #94a3b8; font-family: monospace; font-size: 12px; padding: 8px; overflow-y: auto; border-top: 1px solid #1e293b; }
+
+    /* Context Menu */
+    #context-menu {
+      position: absolute; background: var(--glass); backdrop-filter: blur(12px);
+      border: 1px solid var(--glass-border); border-radius: 8px; padding: 6px 0;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4); display: none; z-index: 10000; min-width: 160px;
+    }
+    .ctx-item { padding: 8px 16px; cursor: pointer; transition: 0.15s; font-size: 14px; }
+    .ctx-item:hover { background: rgba(255,255,255,0.1); }
+    .ctx-divider { height: 1px; background: var(--glass-border); margin: 4px 0; }
+
+    /* Notifications */
+    #notifications { position: fixed; top: 16px; right: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 10001; }
+    .toast { background: var(--glass); backdrop-filter: blur(12px); border: 1px solid var(--glass-border); padding: 12px 16px; border-radius: 8px; color: var(--text); font-size: 14px; animation: slideIn 0.3s ease; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+    @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+  </style>
+</head>
+<body>
+  <div id="boot">
+    <div class="boot-text">BrowserOS v2.0</div>
+    <div class="boot-bar"><div class="boot-fill"></div></div>
+  </div>
+
+  <div id="desktop"></div>
+  <div id="taskbar">
+    <div id="taskbar-apps"></div>
+    <div id="clock">12:00 PM</div>
+  </div>
+
+  <div id="context-menu">
+    <div class="ctx-item" data-action="new-file">New File</div>
+    <div class="ctx-item" data-action="open-terminal">Open Terminal</div>
+    <div class="ctx-divider"></div>
+    <div class="ctx-item" data-action="refresh">Refresh Desktop</div>
+  </div>
+
+  <div id="notifications"></div>
+
+  <script>
+    // ================= VIRTUAL FILE SYSTEM =================
+    const VFS = {
+      '/': { type: 'dir', children: {
+        'home': { type: 'dir', children: {
+          'user': { type: 'dir', children: {
+            'Documents': { type: 'dir', children: { 'readme.txt': { type: 'file', content: 'Welcome to BrowserOS v2.0\nYou can now run pip, python, and execute JS!' } } },
+            'Projects': { type: 'dir', children: {} },
+            'Desktop': { type: 'dir', children: {} }
+          }}
+        }},
+        'bin': { type: 'dir', children: {} },
+        'etc': { type: 'dir', children: {} },
+        'usr': { type: 'dir', children: { 'lib': { type: 'dir', children: {} } } }
+      }}
+    };
+    let currentDir = '/home/user';
+    const installedPackages = new Set(['pip', 'core-utils']);
+
+    // ================= TERMINAL =================
+    class Terminal {
+      constructor(container) {
+        this.container = container;
+        this.history = [];
+        this.historyIndex = -1;
+        this.init();
+      }
+      init() {
+        this.container.innerHTML = `
+          <div class="terminal">
+            <div class="terminal-output" id="term-out"></div>
+            <div class="terminal-input-line">
+              <span class="prompt">user@browseros:~$</span>
+              <input type="text" class="terminal-input" id="term-in" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+        `;
+        this.output = this.container.querySelector('#term-out');
+        this.input = this.container.querySelector('#term-in');
+        this.input.addEventListener('keydown', this.handleInput.bind(this));
+        this.print('Welcome to BrowserOS Terminal v2.0\nType "help" for available commands.\n');
+        this.input.focus();
+      }
+      print(text) {
+        const div = document.createElement('div');
+        div.style.whiteSpace = 'pre-wrap';
+        div.textContent = text;
+        this.output.appendChild(div);
+        this.output.scrollTop = this.output.scrollHeight;
+      }
+      updatePrompt() {
+        const path = currentDir === '/home/user' ? '~' : currentDir;
+        this.container.querySelector('.prompt').textContent = `user@browseros:${path}$`;
+      }
+      handleInput(e) {
+        if (e.key === 'Enter') {
+          const cmd = this.input.value.trim();
+          if (cmd) {
+            this.history.push(cmd);
+            this.historyIndex = this.history.length;
+            this.print(`user@browseros:${currentDir === '/home/user' ? '~' : currentDir}$ ${cmd}`);
+            this.execute(cmd);
+          }
+          this.input.value = '';
+          this.updatePrompt();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (this.historyIndex > 0) { this.historyIndex--; this.input.value = this.history[this.historyIndex]; }
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (this.historyIndex < this.history.length - 1) { this.historyIndex++; this.input.value = this.history[this.historyIndex]; }
+          else { this.historyIndex = this.history.length; this.input.value = ''; }
+        }
+      }
+      resolvePath(path) {
+        if (!path) return currentDir;
+        if (path.startsWith('/')) return path;
+        return `${currentDir}/${path}`.replace(/\/+/g, '/');
+      }
+      getNode(path) {
+        const parts = path.split('/').filter(Boolean);
+        let node = VFS['/'];
+        for (const p of parts) {
+          if (node.type !== 'dir' || !node.children[p]) return null;
+          node = node.children[p];
+        }
+        return node;
+      }
+      execute(cmdStr) {
+        const args = cmdStr.split(/\s+/);
+        const cmd = args[0];
+        switch(cmd) {
+          case 'help':
+            this.print(`Available commands:
+  ls [path]          List directory
+  cd [path]          Change directory
+  mkdir [name]       Create directory
+  touch [name]       Create file
+  cat [file]         Show file content
+  echo [text]        Print text
+  rm [name]          Remove file/dir
+  clear              Clear terminal
+  pwd                Print working directory
+  whoami             Current user
+  uname              System info
+  date               Current date/time
+  pip install [pkg]  Install package (simulated)
+  python [file]      Run JS/Python file
+  export VAR=val     Set env variable
+  history            Show command history`);
+            break;
+          case 'ls':
+            const lsPath = this.resolvePath(args[1]);
+            const lsNode = this.getNode(lsPath);
+            if (!lsNode || lsNode.type !== 'dir') { this.print(`ls: cannot access '${args[1] || lsPath}': No such directory`); break; }
+            const items = Object.keys(lsNode.children).map(name => {
+              const isDir = lsNode.children[name].type === 'dir';
+              return isDir ? `<span style="color:#60a5fa;font-weight:bold">${name}/</span>` : name;
+            });
+            this.print(items.join('  '));
+            break;
+          case 'cd':
+            if (!args[1] || args[1] === '~') { currentDir = '/home/user'; break; }
+            if (args[1] === '..') { currentDir = currentDir.split('/').slice(0, -1).join('/') || '/'; break; }
+            const cdPath = this.resolvePath(args[1]);
+            const cdNode = this.getNode(cdPath);
+            if (!cdNode || cdNode.type !== 'dir') { this.print(`cd: no such directory: ${args[1]}`); break; }
+            currentDir = cdPath;
+            break;
+          case 'mkdir':
+            if (!args[1]) { this.print('mkdir: missing operand'); break; }
+            const dirNode = this.getNode(currentDir);
+            if (dirNode.children[args[1]]) { this.print(`mkdir: cannot create directory '${args[1]}': File exists`); break; }
+            dirNode.children[args[1]] = { type: 'dir', children: {} };
+            this.print(`Created directory: ${args[1]}`);
+            break;
+          case 'touch':
+            if (!args[1]) { this.print('touch: missing operand'); break; }
+            const fileNode = this.getNode(currentDir);
+            if (!fileNode.children[args[1]]) fileNode.children[args[1]] = { type: 'file', content: '' };
+            break;
+          case 'cat':
+            if (!args[1]) { this.print('cat: missing operand'); break; }
+            const catNode = this.getNode(`${currentDir}/${args[1]}`);
+            if (!catNode || catNode.type !== 'file') { this.print(`cat: ${args[1]}: No such file`); break; }
+            this.print(catNode.content);
+            break;
+          case 'rm':
+            if (!args[1]) { this.print('rm: missing operand'); break; }
+            const rmNode = this.getNode(currentDir);
+            if (!rmNode.children[args[1]]) { this.print(`rm: cannot remove '${args[1]}': No such file`); break; }
+            delete rmNode.children[args[1]];
+            this.print(`Removed: ${args[1]}`);
+            break;
+          case 'echo': this.print(args.slice(1).join(' ')); break;
+          case 'clear': this.output.innerHTML = ''; break;
+          case 'pwd': this.print(currentDir); break;
+          case 'whoami': this.print('user'); break;
+          case 'uname': this.print('BrowserOS 2.0.0 WebKernel x86_64'); break;
+          case 'date': this.print(new Date().toString()); break;
+          case 'history': this.print(this.history.map((c, i) => `${i+1}  ${c}`).join('\n')); break;
+          case 'pip':
+            if (args[1] === 'install') {
+              const pkg = args[2];
+              if (!pkg) { this.print('Usage: pip install <package>'); break; }
+              if (pkg.toLowerCase() === 'python') {
+                this.print('Collecting python-3.11-wasm...\nDownloading python-3.11-wasm.whl (14.2 MB)...\n[====================] 100%\nInstalling collected packages: python\nSuccessfully installed python-3.11-wasm\nNote: Running in browser sandbox. Uses WebAssembly polyfill.');
+                installedPackages.add('python');
+              } else {
+                this.print(`Collecting ${pkg}...\nDownloading ${pkg}.whl...\n[====================] 100%\nSuccessfully installed ${pkg}`);
+                installedPackages.add(pkg);
+              }
+            } else { this.print('Usage: pip install <package>'); }
+            break;
+          case 'python':
+            if (!args[1]) { this.print('Python 3.11.0 (BrowserOS WebKernel)\nType "exit()" to quit.'); break; }
+            const pyNode = this.getNode(`${currentDir}/${args[1]}`);
+            if (!pyNode || pyNode.type !== 'file') { this.print(`python: can't open file '${args[1]}': No such file`); break; }
+            this.print(`Executing ${args[1]}...\nOutput: (JS emulation active)\n${pyNode.content}`);
+            break;
+          case 'export':
+            if (args.length >= 2) {
+              const [key, ...val] = args.slice(1);
+              localStorage.setItem(key, val.join(' '));
+              this.print(`exported ${key}="${val.join(' ')}"`);
+            }
+            break;
+          default: this.print(`Command not found: ${cmd}. Type 'help' for usage.`);
+        }
+      }
+    }
+
+    // ================= CODE EDITOR =================
+    class CodeEditor {
+      constructor(container) {
+        this.container = container;
+        this.init();
+      }
+      init() {
+        this.container.innerHTML = `
+          <div class="editor-container">
+            <div class="line-numbers" id="lines">1</div>
+            <div class="editor-area">
+              <textarea class="editor-text" id="code" spellcheck="false" placeholder="// Write JavaScript here...">console.log("Hello BrowserOS!");
+function add(a, b) { return a + b; }
+console.log("2 + 3 =", add(2, 3));</textarea>
+              <div class="editor-footer">
+                <span id="cursor-pos">Ln 1, Col 1</span>
+                <button class="run-btn" id="run-btn">▶ Run</button>
+              </div>
+              <div class="console-output" id="console">Ready</div>
+            </div>
+          </div>
+        `;
+        this.textarea = this.container.querySelector('#code');
+        this.lines = this.container.querySelector('#lines');
+        this.console = this.container.querySelector('#console');
+        this.cursorPos = this.container.querySelector('#cursor-pos');
+        
+        this.updateLines();
+        this.textarea.addEventListener('input', () => this.updateLines());
+        this.textarea.addEventListener('scroll', () => { this.lines.scrollTop = this.textarea.scrollTop; });
+        this.textarea.addEventListener('keyup', () => this.updateCursor());
+        this.textarea.addEventListener('click', () => this.updateCursor());
+        this.container.querySelector('#run-btn').addEventListener('click', () => this.runCode());
+      }
+      updateLines() {
+        const count = this.textarea.value.split('\n').length;
+        this.lines.innerHTML = Array.from({length: count}, (_, i) => i + 1).join('<br>');
+      }
+      updateCursor() {
+        const val = this.textarea.value;
+        const pos = this.textarea.selectionStart;
+        const lines = val.substr(0, pos).split('\n');
+        this.cursorPos.textContent = `Ln ${lines.length}, Col ${lines[lines.length-1].length + 1}`;
+      }
+      runCode() {
+        this.console.innerHTML = '';
+        const originalLog = console.log;
+        const logs = [];
+        console.log = (...args) => { logs.push(args.join(' ')); originalLog(...args); };
+        try {
+          const result = new Function(this.textarea.value)();
+          logs.push('Execution complete.');
+          if (result !== undefined) logs.push('Return value:', result);
+        } catch (err) {
+          logs.push(`Error: ${err.message}`);
+        }
+        console.log = originalLog;
+        this.console.innerHTML = logs.map(l => `<div>${l}</div>`).join('');
+      }
+    }
+
+    // ================= WINDOW MANAGER =================
+    const WM = {
+      zIndex: 100,
+      windows: {},
+      dragging: null,
+      resizing: null,
+
+      open(id, title, appClass, w = 600, h = 450) {
+        if (this.windows[id]) { this.focus(id); return; }
+        const win = document.createElement('div');
+        win.className = 'window';
+        win.id = `win-${id}`;
+        win.style.width = `${w}px`;
+        win.style.height = `${h}px`;
+        const offset = Object.keys(this.windows).length * 40;
+        win.style.left = `${100 + offset}px`;
+        win.style.top = `${80 + offset}px`;
+        win.style.zIndex = ++this.zIndex;
+
+        win.innerHTML = `
+          <div class="title-bar" data-win-id="${id}">
+            <span>${title}</span>
+            <div class="win-controls">
+              <button class="win-btn btn-min" data-action="min" title="Minimize">─</button>
+              <button class="win-btn btn-max" data-action="max" title="Maximize">□</button>
+              <button class="win-btn btn-close" data-action="close" title="Close">✕</button>
+            </div>
+          </div>
+          <div class="win-content" id="content-${id}"></div>
+        `;
+
+        document.getElementById('desktop').appendChild(win);
+        this.windows[id] = { el: win, minimized: false, maximized: false, pos: { l: win.style.left, t: win.style.top, w: win.style.width, h: win.style.height } };
+        
+        const content = document.getElementById(`content-${id}`);
+        if (id === 'terminal') new Terminal(content);
+        else if (id === 'editor') new CodeEditor(content);
+
+        this.focus(id);
+        this.bindEvents(id);
+      },
+
+      bindEvents(id) {
+        const win = this.windows[id].el;
+        win.addEventListener('mousedown', () => this.focus(id));
+        win.querySelectorAll('.win-btn').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const act = btn.dataset.action;
+            if (act === 'close') this.close(id);
+            if (act === 'min') this.minimize(id);
+            if (act === 'max') this.maximize(id);
+          });
+        });
+        // Resize handle (bottom-right corner)
+        const handle = document.createElement('div');
+        handle.style.cssText = 'position:absolute;bottom:0;right:0;width:16px;height:16px;cursor:nwse-resize;';
+        handle.addEventListener('mousedown', (e) => {
+          e.stopPropagation();
+          this.resizing = { id, startX: e.clientX, startY: e.clientY, startW: win.offsetWidth, startH: win.offsetHeight };
+        });
+        win.appendChild(handle);
+      },
+
+      focus(id) {
+        if (!this.windows[id]) return;
+        this.windows[id].el.style.zIndex = ++this.zIndex;
+        Object.values(this.windows).forEach(w => w.el.classList.remove('focused'));
+        this.windows[id].el.classList.add('focused');
+        this.windows[id].minimized = false;
+        this.windows[id].el.style.display = 'flex';
+      },
+
+      minimize(id) {
+        this.windows[id].el.style.display = 'none';
+        this.windows[id].minimized = true;
+      },
+
+      maximize(id) {
+        const w = this.windows[id];
+        if (w.maximized) {
+          w.el.style.top = w.pos.t; w.el.style.left = w.pos.l;
+          w.el.style.width = w.pos.w; w.el.style.height = w.pos.h;
+          w.maximized = false;
+        } else {
+          w.pos = { l: w.el.style.left, t: w.el.style.top, w: w.el.style.width, h: w.el.style.height };
+          w.el.style.top = '0'; w.el.style.left = '0';
+          w.el.style.width = '100%'; w.el.style.height = 'calc(100% - 48px)';
+          w.maximized = true;
+        }
+      },
+
+      close(id) {
+        delete this.windows[id];
+        document.getElementById(`win-${id}`).remove();
+      }
+    };
+
+    // Global drag/resize
+    document.addEventListener('mousemove', (e) => {
+      if (WM.dragging) {
+        const { id, offsetX, offsetY } = WM.dragging;
+        const w = WM.windows[id];
+        if (w.maximized) return;
+        w.el.style.left = `${e.clientX - offsetX}px`;
+        w.el.style.top = `${e.clientY - offsetY}px`;
+      }
+      if (WM.resizing) {
+        const { id, startX, startY, startW, startH } = WM.resizing;
+        const w = WM.windows[id];
+        w.el.style.width = `${startW + (e.clientX - startX)}px`;
+        w.el.style.height = `${startH + (e.clientY - startY)}px`;
+      }
+    });
+    document.addEventListener('mouseup', () => { WM.dragging = null; WM.resizing = null; });
+    document.addEventListener('mousedown', (e) => {
+      const titleBar = e.target.closest('.title-bar');
+      if (titleBar && !e.target.closest('.win-controls')) {
+        const id = titleBar.dataset.winId;
+        const w = WM.windows[id];
+        if (w.maximized) return;
+        const rect = w.el.getBoundingClientRect();
+        WM.dragging = { id, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top };
+      }
+    });
+
+    // ================= DESKTOP & TASKBAR =================
+    const desktop = document.getElementById('desktop');
+    const taskbarApps = document.getElementById('taskbar-apps');
+
+    const apps = [
+      { id: 'terminal', name: 'Terminal', icon: '⌨️', w: 700, h: 450 },
+      { id: 'editor',   name: 'Code Editor', icon: '📝', w: 750, h: 500 },
+      { id: 'files',    name: 'Files', icon: '📁', w: 600, h: 400 }
+    ];
+
+    apps.forEach(app => {
+      const btn = document.createElement('button');
+      btn.className = 'taskbar-btn';
+      btn.innerHTML = `${app.icon} ${app.name}`;
+      btn.onclick = () => WM.open(app.id, app.name, null, app.w, app.h);
+      taskbarApps.appendChild(btn);
+    });
+
+    // Clock
+    function updateClock() {
+      document.getElementById('clock').textContent = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // Context Menu
+    const ctxMenu = document.getElementById('context-menu');
+    desktop.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      ctxMenu.style.display = 'block';
+      ctxMenu.style.left = `${e.clientX}px`;
+      ctxMenu.style.top = `${e.clientY}px`;
+    });
+    document.addEventListener('click', () => ctxMenu.style.display = 'none');
+    ctxMenu.querySelectorAll('.ctx-item').forEach(item => {
+      item.addEventListener('click', () => {
+        const act = item.dataset.action;
+        if (act === 'new-file') notify('New file created at Desktop/');
+        if (act === 'open-terminal') WM.open('terminal', 'Terminal', null, 700, 450);
+        if (act === 'refresh') { desktop.style.opacity = 0; setTimeout(() => desktop.style.opacity = 1, 200); notify('Desktop refreshed'); }
+        ctxMenu.style.display = 'none';
+      });
+    });
+
+    // Notifications
+    function notify(msg) {
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.textContent = msg;
+      document.getElementById('notifications').appendChild(toast);
+      setTimeout(() => toast.remove(), 3000);
+    }
+
+    // ================= BOOT SEQUENCE =================
+    const bootFill = document.querySelector('.boot-fill');
+    const bootScreen = document.getElementById('boot');
+    let progress = 0;
+    const bootInterval = setInterval(() => {
+      progress += Math.random() * 15 + 5;
+      if (progress >= 100) {
+        progress = 100;
+        bootFill.style.width = '100%';
+        clearInterval(bootInterval);
+        setTimeout(() => {
+          bootScreen.classList.add('hidden');
+          notify('BrowserOS v2.0 initialized successfully');
+        }, 600);
+      } else {
+        bootFill.style.width = `${progress}%`;
+      }
+    }, 200);
+
+    // Fix context menu positioning if near edges
+    window.addEventListener('load', () => {
+      const adjustMenu = () => {
+        const rect = ctxMenu.getBoundingClientRect();
+        if (rect.right > window.innerWidth) ctxMenu.style.left = `${window.innerWidth - rect.width - 10}px`;
+        if (rect.bottom > window.innerHeight) ctxMenu.style.top = `${window.innerHeight - rect.height - 10}px`;
+      };
+      ctxMenu.addEventListener('show', adjustMenu);
+    });
+  </script>
+</body>
+</html>
